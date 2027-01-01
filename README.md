@@ -1,4 +1,14 @@
-# Company search
+# Company Search — FileSure Take-home
+
+## Live project
+
+**[View the live company search](https://tejaoleti199.github.io/company_search/)**
+
+## Project author
+
+- **Name:** Teja Oleti
+- **GitHub:** [@tejaoleti199](https://github.com/tejaoleti199)
+- **Repository:** [tejaoleti199/company_search](https://github.com/tejaoleti199/company_search)
 
 A static search page over 600 made-up companies.
 
