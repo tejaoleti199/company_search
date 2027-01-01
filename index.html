@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Company search | FileSure take-home</title>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600&family=Source+Serif+4:opsz,wght@8..60,600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f5f7fa;--card:#fff;--ink:#14233b;--soft:#52607a;--line:#d5dce7;--accent:#2447b3;--ok:#146c4a;--warn:#8a5300;--bad:#a52a2a}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1624;--card:#172033;--ink:#e7ecf5;--soft:#a5b1c8;--line:#2d3950;--accent:#9db4ff;--ok:#6fd3a8;--warn:#f0bd66;--bad:#ff9d9d}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Public Sans",system-ui,sans-serif;overflow-wrap:anywhere}
+main{max-width:860px;margin:auto;padding:32px 16px 64px}
+h1,h2{font-family:"Source Serif 4",Georgia,serif;line-height:1.25}
+h1{font-size:2rem;margin:0 0 4px}h2{font-size:1.15rem;margin:0}
+p{margin:4px 0}.soft,dt{color:var(--soft)}
+input,select,button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-height:44px}
+button{cursor:pointer;color:var(--accent);font-weight:600}
+:focus-visible{outline:3px solid var(--accent);outline-offset:1px}
+#q{width:100%;margin-top:20px;font-size:1.1rem;border:2px solid var(--ink)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 24px}
+.bar select{flex:1 1 150px}
+#summary{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+article{background:var(--card);border:1px solid var(--line);border-top:0;padding:16px}
+article:first-child{border-top:1px solid var(--line)}
+.head{display:flex;justify-content:space-between;gap:12px;align-items:start}
+.status{font-weight:600;font-size:.9rem;white-space:nowrap}
+.Active{color:var(--ok)}.Strike{color:var(--bad)}.Amalgamated{color:var(--soft)}.Under{color:var(--warn)}
+dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px 16px;margin:10px 0 0;font-size:.92rem}
+dd{margin:0;font-variant-numeric:tabular-nums}
+.note{font-size:.92rem}
+#more{margin-top:12px;width:100%}
+.empty{background:var(--card);border:1px solid var(--line);padding:20px;margin-bottom:16px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Find a company</h1>
+  <p class="soft">Type a name, an old name or a company number. Spelling doesn’t have to be exact. All companies here are made up.</p>
+  <input id="q" type="search" maxlength="120" autocomplete="off" aria-label="Company name, old name or number" placeholder="Try “Kaveriya Tradng”">
+  <div class="bar">
+    <select id="state" aria-label="State"><option value="">All states</option></select>
+    <select id="status" aria-label="Status"><option value="">All statuses</option></select>
+    <button id="clear" type="button">Clear all</button>
+  </div>
+  <div id="summary"><p id="count" role="status">Loading companies…</p><button id="download" type="button" hidden></button></div>
+  <div id="empty"></div>
+  <div id="list"></div>
+  <button id="more" type="button" hidden>Show 25 more</button>
+</main>
+<script src="search.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let all = [], shown = [], limit = 25;
+const twins = {};
+
+function parseCSV(text) {
+  const rows = []; let row = [], v = '', quoted = false;
+  text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted) { if (c !== '"') v += c; else if (text[i+1] === '"') { v += '"'; i++; } else quoted = false; }
+    else if (c === '"') quoted = true;
+    else if (c === ',') { row.push(v); v = ''; }
+    else if (c === '\n') { row.push(v); rows.push(row); row = []; v = ''; }
+    else v += c;
+  }
+  if (v || row.length) rows.push([...row, v]);
+  const [head, ...body] = rows;
+  return body.map(r => Object.fromEntries(head.map((h, i) => [h, r[i] || ''])));
+}
+
+const money = n => n >= 1e7 ? `₹${+(n/1e7).toFixed(2)} crore` : `₹${+(n/1e5).toFixed(2)} lakh`;
+const date = d => new Date(d + 'T00:00:00').toLocaleDateString('en-IN', {day:'numeric', month:'short', year:'numeric'});
+const filtered = list => list.filter(c => (!$('state').value || c.state === $('state').value) && (!$('status').value || c.status === $('status').value));
+
+function card({company: c, via}) {
+  const n = twins[c.name] - 1;
+  return `<article><div class="head"><h2>${esc(c.name)}</h2><span class="status ${esc(c.status.split(' ')[0])}">${esc(c.status)}</span></div>
+  ${c.old_name ? `<p class="note">${via === 'old' ? '<strong>Matched on old name:</strong>' : 'Formerly'} ${esc(c.old_name)}</p>` : ''}
+  ${n ? `<p class="note soft">${n} other ${n > 1 ? 'companies have' : 'company has'} this exact name. Check the number, state and date.</p>` : ''}
+  <dl><div><dt>Company number</dt><dd>${esc(c.company_number)}</dd></div><div><dt>State</dt><dd>${esc(c.state)}</dd></div>
+  <div><dt>Incorporated</dt><dd>${date(c.incorporated)}</dd></div><div><dt>Paid-up capital</dt><dd>${money(+c.paid_up_capital_inr)}</dd></div></dl></article>`;
+}
+
+function render() {
+  const q = $('q').value.trim();
+  const found = q ? search(all, q) : [...all].sort((a, b) => a.name.localeCompare(b.name)).map(company => ({company}));
+  const keep = new Set(filtered(found.map(r => r.company)));
+  let results = found.filter(r => keep.has(r.company));
+  let empty = '';
+  if (!results.length) {
+    if (found.length) empty = `<h2>Your filters hide every match</h2><p>${found.length} matched in other states or statuses.</p><button type="button" data-reset>Remove filters</button>`;
+    else {
+      const close = search(all, q, true).filter(r => filtered([r.company]).length).slice(0, 5);
+      empty = `<h2>No company matches “${esc(q)}”</h2><p>Try only the most distinctive word, try the old name, or paste the company number.</p>${close.length ? '<p><strong>The names below match only part of what you typed.</strong></p>' : ''}`;
+      results = close;
+    }
+  }
+  shown = results.map(r => r.company);
+  $('empty').innerHTML = empty ? `<div class="empty">${empty}</div>` : '';
+  $('list').innerHTML = results.slice(0, limit).map(card).join('');
+  $('more').hidden = results.length <= limit;
+  $('count').textContent = empty ? 'No matches' : `${results.length} ${results.length === 1 ? 'company' : 'companies'}${q ? ', best match first' : ''}`;
+  $('download').hidden = !shown.length;
+  $('download').textContent = `Download ${shown.length} as CSV`;
+  const p = new URLSearchParams();
+  for (const id of ['q','state','status']) if ($(id).value) p.set(id, $(id).value);
+  history.replaceState(null, '', p.size ? '?' + p : location.pathname);
+}
+
+const update = () => { limit = 25; render(); };
+$('download').onclick = () => {
+  const cell = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+  const head = Object.keys(all[0]);
+  const csv = [head, ...shown.map(c => head.map(h => c[h]))].map(r => r.map(cell).join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type: 'text/csv'}));
+  a.download = 'companies.csv'; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('more').onclick = () => { limit += 25; render(); };
+
+fetch('companies.csv').then(r => { if (!r.ok) throw Error(r.status); return r.text(); }).then(text => {
+  all = parseCSV(text);
+  all.forEach(c => twins[c.name] = (twins[c.name] || 0) + 1);
+  for (const id of ['state','status'])
+    [...new Set(all.map(c => c[id]))].sort().forEach(v => $(id).add(new Option(v)));
+  const p = new URLSearchParams(location.search);
+  for (const id of ['q','state','status']) $(id).value = p.get(id) || '';
+  $('q').oninput = $('state').onchange = $('status').onchange = update;
+  $('clear').onclick = () => { $('q').value = $('state').value = $('status').value = ''; update(); $('q').focus(); };
+  $('empty').onclick = e => { if (e.target.matches('[data-reset]')) { $('state').value = $('status').value = ''; update(); } };
+  render();
+}).catch(() => { $('count').textContent = 'The company list didn’t load. Check your connection and reload the page.'; });
+</script>
+</body>
+</html>
